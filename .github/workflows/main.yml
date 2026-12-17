@@ -1,0 +1,211 @@
+
+name: Chromium Cloud - Persistent
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chromium-cloud-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Restore Chromium profile
+        id: profile
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/chromium
+          key: chromium-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            chromium-${{ runner.os }}-
+
+      - name: Prepare directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/chromium/Downloads/unpacked"
+          chmod -R u+rwX "$RUNNER_TEMP/chromium"
+
+      - name: Start Chromium GUI
+        run: |
+          docker run -d \
+            --name chromium \
+            --shm-size=1g \
+            -p 127.0.0.1:3000:3000 \
+            -v "$RUNNER_TEMP/chromium:/config" \
+            -e PUID="$(id -u)" \
+            -e PGID="$(id -g)" \
+            -e TZ=Asia/Jakarta \
+            -e SELKIES_APP_RESTART=true \
+            -e DISABLE_CLOSE_BUTTON=true \
+            -e SELKIES_ENABLE_RESIZE=true \
+            -e SELKIES_FRAMERATE=12 \
+            -e SELKIES_AUDIO_ON_START=false \
+            -e SELKIES_FILE_MANAGER_PATH=/config/Downloads \
+            lscr.io/linuxserver/chromium:latest
+
+          for i in $(seq 1 90); do
+            if curl -fsS -o /dev/null http://127.0.0.1:3000/; then
+              echo 'Chromium is ready.'
+              exit 0
+            fi
+            sleep 2
+          done
+
+          docker logs --tail 100 chromium
+          exit 1
+
+      - name: Automatically unzip browser downloads
+        run: |
+          cat > "$RUNNER_TEMP/auto_unzip.py" <<'PY'
+          import os
+          import shutil
+          import stat
+          import time
+          import zipfile
+          from pathlib import Path, PurePosixPath
+
+          downloads = Path(os.environ['RUNNER_TEMP']) / 'chromium' / 'Downloads'
+          unpacked = downloads / 'unpacked'
+          unpacked.mkdir(parents=True, exist_ok=True)
+          observed = {}
+
+          while True:
+              for archive in downloads.glob('*.zip'):
+                  try:
+                      s = archive.stat()
+                      signature = (s.st_size, s.st_mtime_ns)
+                      previous = observed.get(archive.name)
+
+                      if previous is None or previous[0] != signature:
+                          observed[archive.name] = (signature, time.monotonic())
+                          continue
+
+                      if time.monotonic() - previous[1] < 12:
+                          continue
+
+                      target = unpacked / archive.stem
+                      if target.exists():
+                          continue
+
+                      with zipfile.ZipFile(archive) as z:
+                          entries = z.infolist()
+
+                          if len(entries) > 3000:
+                              raise ValueError('Too many entries')
+
+                          if sum(entry.file_size for entry in entries) > 200 * 1024 * 1024:
+                              raise ValueError('ZIP too large')
+
+                          for entry in entries:
+                              path = PurePosixPath(entry.filename.replace('\\', '/'))
+                              mode = entry.external_attr >> 16
+
+                              if path.is_absolute() or '..' in path.parts or stat.S_ISLNK(mode):
+                                  raise ValueError('Unsafe ZIP path')
+
+                          stage = unpacked / (archive.stem + '.extracting')
+
+                          if stage.exists():
+                              shutil.rmtree(stage)
+
+                          stage.mkdir()
+                          z.extractall(stage)
+
+                      manifests = list(stage.rglob('manifest.json'))
+
+                      if len(manifests) == 1 and manifests[0].parent != stage:
+                          manifests[0].parent.rename(target)
+                          shutil.rmtree(stage)
+                      else:
+                          stage.rename(target)
+
+                      print(f'Extracted {archive.name} -> {target}', flush=True)
+
+                  except (OSError, ValueError, zipfile.BadZipFile) as exc:
+                      print(f'Cannot extract {archive.name}: {exc}', flush=True)
+
+              time.sleep(8)
+          PY
+
+          nohup python3 -u "$RUNNER_TEMP/auto_unzip.py" \
+            > "$RUNNER_TEMP/auto_unzip.log" 2>&1 < /dev/null &
+
+      - name: Start Cloudflare Quick Tunnel
+        run: |
+          curl -fsSL \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o "$RUNNER_TEMP/cloudflared"
+
+          chmod +x "$RUNNER_TEMP/cloudflared"
+
+          nohup "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate \
+            --url http://127.0.0.1:3000 \
+            > "$RUNNER_TEMP/cloudflared.log" 2>&1 < /dev/null &
+
+          echo $! > "$RUNNER_TEMP/cloudflared.pid"
+
+          for i in $(seq 1 60); do
+            URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' \
+              "$RUNNER_TEMP/cloudflared.log" | head -1 || true)
+
+            if [ -n "$URL" ]; then
+              echo "::notice title=Chromium URL::$URL"
+              echo "Open Chromium: $URL"
+
+              echo "### Chromium Cloud" >> "$GITHUB_STEP_SUMMARY"
+              echo "URL: $URL" >> "$GITHUB_STEP_SUMMARY"
+
+              exit 0
+            fi
+
+            if ! kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null; then
+              cat "$RUNNER_TEMP/cloudflared.log"
+              exit 1
+            fi
+
+            sleep 2
+          done
+
+          cat "$RUNNER_TEMP/cloudflared.log"
+          exit 1
+
+      - name: Keep Chromium running
+        run: |
+          echo 'Chromium is online.'
+
+          while true; do
+            if ! kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null; then
+              echo 'Cloudflare tunnel stopped.'
+              exit 1
+            fi
+
+            if [ "$(docker inspect -f '{{.State.Running}}' chromium 2>/dev/null)" != true ]; then
+              docker logs --tail 60 chromium
+              exit 1
+            fi
+
+            sleep 20
+          done
+
+      - name: Stop Chromium
+        if: always()
+        run: |
+          docker stop --time 30 chromium || true
+
+          if [ -f "$RUNNER_TEMP/cloudflared.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null || true
+          fi
+
+          sleep 2
+
+      - name: Save Chromium profile
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/chromium
+          key: ${{ steps.profile.outputs.cache-primary-key }}
