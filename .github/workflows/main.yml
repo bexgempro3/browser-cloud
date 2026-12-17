@@ -42,7 +42,8 @@ jobs:
             -e TZ=Asia/Jakarta \
             -e SELKIES_APP_RESTART=true \
             -e DISABLE_CLOSE_BUTTON=true \
-            -e SELKIES_ENABLE_RESIZE=true \
+            -e SELKIES_MANUAL_WIDTH=540 \
+            -e SELKIES_MANUAL_HEIGHT=960 \
             -e SELKIES_FRAMERATE=12 \
             -e SELKIES_AUDIO_ON_START=false \
             -e SELKIES_FILE_MANAGER_PATH=/config/Downloads \
