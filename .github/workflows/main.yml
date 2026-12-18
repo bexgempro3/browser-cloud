@@ -1,5 +1,5 @@
 
-name: Ungoogled Chromium Cloud - Persistent
+name: Google Chrome Cloud - Persistent
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: chromium-cloud-${{ github.ref }}
+  group: chrome-cloud-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -16,21 +16,21 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Restore Chromium profile
+      - name: Restore Chrome profile
         id: profile
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/chromium
-          key: ungoogled-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: chrome-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ungoogled-${{ runner.os }}-
+            chrome-${{ runner.os }}-
 
       - name: Prepare directories
         run: |
           mkdir -p "$RUNNER_TEMP/chromium/Downloads/unpacked"
           chmod -R u+rwX "$RUNNER_TEMP/chromium"
 
-      - name: Start Ungoogled Chromium GUI
+      - name: Start Google Chrome GUI
         run: |
           docker run -d \
             --name chromium \
@@ -47,14 +47,13 @@ jobs:
             -e SELKIES_FRAMERATE=12 \
             -e SELKIES_AUDIO_ON_START=false \
             -e SELKIES_FILE_MANAGER_PATH=/config/Downloads \
-            lscr.io/linuxserver/ungoogled-chromium:latest
+            lscr.io/linuxserver/chrome:latest
 
           for i in $(seq 1 90); do
             if curl -fsS -o /dev/null http://127.0.0.1:3000/; then
-              echo 'Ungoogled Chromium is ready.'
+              echo 'Google Chrome is ready.'
               exit 0
             fi
-
             sleep 2
           done
 
@@ -182,10 +181,10 @@ jobs:
               "$RUNNER_TEMP/cloudflared.log" | head -1 || true)
 
             if [ -n "$URL" ]; then
-              echo "::notice title=Chromium URL::$URL"
-              echo "Open Chromium: $URL"
+              echo "::notice title=Chrome URL::$URL"
+              echo "Open Google Chrome: $URL"
 
-              echo "### Ungoogled Chromium Cloud" >> "$GITHUB_STEP_SUMMARY"
+              echo "### Google Chrome Cloud" >> "$GITHUB_STEP_SUMMARY"
               echo "URL: $URL" >> "$GITHUB_STEP_SUMMARY"
 
               exit 0
@@ -202,9 +201,9 @@ jobs:
           cat "$RUNNER_TEMP/cloudflared.log"
           exit 1
 
-      - name: Keep Chromium running
+      - name: Keep Chrome running
         run: |
-          echo 'Ungoogled Chromium is online.'
+          echo 'Google Chrome is online.'
 
           while true; do
             if ! kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null; then
@@ -220,7 +219,7 @@ jobs:
             sleep 20
           done
 
-      - name: Stop Chromium
+      - name: Stop Chrome
         if: always()
         run: |
           docker stop --time 30 chromium || true
@@ -231,7 +230,7 @@ jobs:
 
           sleep 2
 
-      - name: Save Chromium profile
+      - name: Save Chrome profile
         if: always()
         uses: actions/cache/save@v4
         with:
