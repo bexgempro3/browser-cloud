@@ -1,5 +1,5 @@
 
-name: Chromium Cloud - Persistent
+name: Ungoogled Chromium Cloud - Persistent
 
 on:
   workflow_dispatch:
@@ -21,16 +21,16 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/chromium
-          key: chromium-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ungoogled-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            chromium-${{ runner.os }}-
+            ungoogled-${{ runner.os }}-
 
       - name: Prepare directories
         run: |
           mkdir -p "$RUNNER_TEMP/chromium/Downloads/unpacked"
           chmod -R u+rwX "$RUNNER_TEMP/chromium"
 
-      - name: Start Chromium GUI
+      - name: Start Ungoogled Chromium GUI
         run: |
           docker run -d \
             --name chromium \
@@ -43,17 +43,18 @@ jobs:
             -e SELKIES_APP_RESTART=true \
             -e DISABLE_CLOSE_BUTTON=true \
             -e SELKIES_MANUAL_WIDTH=540 \
-            -e SELKIES_MANUAL_HEIGHT=960 \
+            -e SELKIES_MANUAL_HEIGHT=1200 \
             -e SELKIES_FRAMERATE=12 \
             -e SELKIES_AUDIO_ON_START=false \
             -e SELKIES_FILE_MANAGER_PATH=/config/Downloads \
-            lscr.io/linuxserver/chromium:latest
+            lscr.io/linuxserver/ungoogled-chromium:latest
 
           for i in $(seq 1 90); do
             if curl -fsS -o /dev/null http://127.0.0.1:3000/; then
-              echo 'Chromium is ready.'
+              echo 'Ungoogled Chromium is ready.'
               exit 0
             fi
+
             sleep 2
           done
 
@@ -83,13 +84,16 @@ jobs:
                       previous = observed.get(archive.name)
 
                       if previous is None or previous[0] != signature:
-                          observed[archive.name] = (signature, time.monotonic())
+                          observed[archive.name] = (
+                              signature, time.monotonic()
+                          )
                           continue
 
                       if time.monotonic() - previous[1] < 12:
                           continue
 
                       target = unpacked / archive.stem
+
                       if target.exists():
                           continue
 
@@ -99,17 +103,25 @@ jobs:
                           if len(entries) > 3000:
                               raise ValueError('Too many entries')
 
-                          if sum(entry.file_size for entry in entries) > 200 * 1024 * 1024:
+                          if sum(e.file_size for e in entries) > 200 * 1024 * 1024:
                               raise ValueError('ZIP too large')
 
                           for entry in entries:
-                              path = PurePosixPath(entry.filename.replace('\\', '/'))
+                              path = PurePosixPath(
+                                  entry.filename.replace('\\', '/')
+                              )
                               mode = entry.external_attr >> 16
 
-                              if path.is_absolute() or '..' in path.parts or stat.S_ISLNK(mode):
+                              if (
+                                  path.is_absolute()
+                                  or '..' in path.parts
+                                  or stat.S_ISLNK(mode)
+                              ):
                                   raise ValueError('Unsafe ZIP path')
 
-                          stage = unpacked / (archive.stem + '.extracting')
+                          stage = unpacked / (
+                              archive.stem + '.extracting'
+                          )
 
                           if stage.exists():
                               shutil.rmtree(stage)
@@ -117,18 +129,33 @@ jobs:
                           stage.mkdir()
                           z.extractall(stage)
 
-                      manifests = list(stage.rglob('manifest.json'))
+                      manifests = list(
+                          stage.rglob('manifest.json')
+                      )
 
-                      if len(manifests) == 1 and manifests[0].parent != stage:
+                      if (
+                          len(manifests) == 1
+                          and manifests[0].parent != stage
+                      ):
                           manifests[0].parent.rename(target)
                           shutil.rmtree(stage)
                       else:
                           stage.rename(target)
 
-                      print(f'Extracted {archive.name} -> {target}', flush=True)
+                      print(
+                          f'Extracted {archive.name} -> {target}',
+                          flush=True
+                      )
 
-                  except (OSError, ValueError, zipfile.BadZipFile) as exc:
-                      print(f'Cannot extract {archive.name}: {exc}', flush=True)
+                  except (
+                      OSError,
+                      ValueError,
+                      zipfile.BadZipFile
+                  ) as exc:
+                      print(
+                          f'Cannot extract {archive.name}: {exc}',
+                          flush=True
+                      )
 
               time.sleep(8)
           PY
@@ -158,7 +185,7 @@ jobs:
               echo "::notice title=Chromium URL::$URL"
               echo "Open Chromium: $URL"
 
-              echo "### Chromium Cloud" >> "$GITHUB_STEP_SUMMARY"
+              echo "### Ungoogled Chromium Cloud" >> "$GITHUB_STEP_SUMMARY"
               echo "URL: $URL" >> "$GITHUB_STEP_SUMMARY"
 
               exit 0
@@ -177,7 +204,7 @@ jobs:
 
       - name: Keep Chromium running
         run: |
-          echo 'Chromium is online.'
+          echo 'Ungoogled Chromium is online.'
 
           while true; do
             if ! kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null; then
